@@ -28,7 +28,7 @@ class PsUrlRedirects extends Module
     public function __construct()
     {
         $this->name = 'psurlredirects';
-        $this->version = '0.1.1';
+        $this->version = '0.1.2';
         $this->author = 'Patrik Kramár';
         $this->tab = 'seo';
         $this->bootstrap = true;
@@ -124,7 +124,7 @@ class PsUrlRedirects extends Module
         $csrf = new CsrfTokenManager(null, new SessionTokenStorage($this->get('request_stack')));
         $tokenId = $this->name . ':' . $shopId . ':' . (int) $this->context->employee->id;
         $alerts = [];
-        $form = ['source' => '', 'target' => '', 'status' => '301', 'active' => '1', 'original' => '', 'version' => ''];
+        $form = ['source' => '', 'target' => '', 'status' => '301', 'active' => '1', 'forward_query' => '0', 'original' => '', 'version' => ''];
         $rules = [];
         $available = true;
         $imported = 0;
@@ -142,6 +142,9 @@ class PsUrlRedirects extends Module
                     case 'delete':
                         foreach (array_keys($form) as $field) {
                             $form[$field] = $this->post($field);
+                        }
+                        if ($form['forward_query'] === '') {
+                            $form['forward_query'] = '0';
                         }
                         $deleting = $this->post('psur_action') === 'delete';
                         $edit = $form['original'];
@@ -166,6 +169,7 @@ class PsUrlRedirects extends Module
                                 'target' => $basePath . '/nova-stranka?utm_source=archiv&lang=sk',
                                 'status' => 301,
                                 'active' => true,
+                                'forward_query' => true,
                             ],
                         ] : $store->read($shopId), $example);
                         break;
@@ -202,7 +206,12 @@ class PsUrlRedirects extends Module
             $alerts[] = ['kind' => 'danger', 'text' => $this->cycleMessage($analysis['cycle'], 'Zistená slučka presmerovaní.')];
         }
         if ($edit !== '' && ($form['original'] === '' || $deleting) && isset($rules[$edit])) {
-            $form = $rules[$edit] + ['source' => $edit, 'original' => $edit, 'version' => RedirectRules::version($rules[$edit])];
+            $form = $rules[$edit] + [
+                'source' => $edit,
+                'original' => $edit,
+                'version' => RedirectRules::version($rules[$edit]),
+                'forward_query' => false,
+            ];
         } elseif ($available && $edit !== '' && $form['original'] === '' && !isset($rules[$edit])) {
             $alerts[] = ['kind' => 'warning', 'text' => 'Pravidlo sa už v zozname nenachádza.'];
         }
@@ -245,7 +254,13 @@ class PsUrlRedirects extends Module
             }
             unset($rules[$original]);
         } else {
-            [$source, $rule] = $engine->makeRule($form['source'], $form['target'], $form['status'], $form['active']);
+            [$source, $rule] = $engine->makeRule(
+                $form['source'],
+                $form['target'],
+                $form['status'],
+                $form['active'],
+                $form['forward_query']
+            );
             if ($source !== $original && isset($rules[$source])) {
                 throw new DomainException('Duplicitný zdroj ' . $source . ' už smeruje na ' . $rules[$source]['target'] . '. Upravte existujúce pravidlo.');
             }
@@ -285,7 +300,8 @@ class PsUrlRedirects extends Module
                         (string) $values['source'],
                         (string) $values['target'],
                         trim((string) ($values['status'] ?? '')) === '' ? '301' : trim($values['status']),
-                        trim((string) ($values['active'] ?? '')) === '' ? '1' : trim($values['active'])
+                        trim((string) ($values['active'] ?? '')) === '' ? '1' : trim($values['active']),
+                        trim((string) ($values['forward_query'] ?? '')) === '' ? '0' : trim($values['forward_query'])
                     );
                     if (isset($rules[$source])) {
                         throw new DomainException('Duplicitný zdroj ' . $source . ' už smeruje na ' . $rules[$source]['target'] . '.');

@@ -1,6 +1,6 @@
 # Presmerovania URL pre PrestaShop
 
-Modul pre PrestaShop 9 na správu presmerovaní 301, 302, 303, 307 a 308. Podporuje hromadný import a export CSV, zoskupenie podľa cieľovej URL, parametre v cieli a kontrolu duplicitných zdrojov, reťazcov a slučiek.
+Modul pre PrestaShop 9 na správu presmerovaní 301, 302, 303, 307 a 308. Podporuje hromadný import a export CSV, zoskupenie podľa cieľovej URL, voliteľný prenos parametrov z pôvodnej URL a kontrolu duplicitných zdrojov, reťazcov a slučiek.
 
 Autor modulu je **Patrik Kramár**.
 

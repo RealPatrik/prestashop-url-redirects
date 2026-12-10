@@ -19,6 +19,7 @@ final class RedirectRules
     ];
 
     private const MAX_URL_BYTES = 4096;
+    private const MAX_CHAIN_STEPS = 10000;
 
     private array $hosts;
     private string $basePath;
@@ -33,7 +34,7 @@ final class RedirectRules
         $this->origin = rtrim($baseUrl, '/');
     }
 
-    public function makeRule(string $source, string $target, string $status, string $active): array
+    public function makeRule(string $source, string $target, string $status, string $active, string $forwardQuery = '0'): array
     {
         $source = $this->sourceKey($source);
         $parts = self::parse($target);
@@ -45,8 +46,16 @@ final class RedirectRules
         if (!in_array($active, ['0', '1'], true)) {
             throw new DomainException('Stav musí byť 1 (aktívne) alebo 0 (neaktívne).');
         }
+        if (!in_array($forwardQuery, ['0', '1'], true)) {
+            throw new DomainException('Prenos parametrov musí byť 1 (zapnutý) alebo 0 (vypnutý).');
+        }
 
-        return [$source, ['target' => $target, 'status' => (int) $status, 'active' => $active === '1']];
+        return [$source, [
+            'target' => $target,
+            'status' => (int) $status,
+            'active' => $active === '1',
+            'forward_query' => $forwardQuery === '1',
+        ]];
     }
 
     public function sourceKey(string $value): string
@@ -70,23 +79,22 @@ final class RedirectRules
             return null;
         }
         try {
-            $source = self::matchingSource($rules, $this->sourceKey($requestUri));
-            if ($source === null) {
-                return null;
-            }
-
-            // Shop domains may have changed since validation in the administration.
+            $request = self::matchedRequest($rules, $this->sourceKey($requestUri));
+            $firstRule = null;
             $visited = [];
-            $next = $source;
-            while ($next !== null) {
-                if (isset($visited[$next])) {
+            // Parameters can select a different rule at the next hop.
+            while ($request !== null) {
+                [$key, $source] = $request;
+                if (isset($visited[$key]) || count($visited) >= self::MAX_CHAIN_STEPS) {
                     return null;
                 }
-                $visited[$next] = true;
-                $next = $this->nextSource($rules, $rules[$next]['target']);
+                $visited[$key] = true;
+                $target = self::resolveTarget($rules[$source], $key);
+                $firstRule ??= ['target' => self::build($target)] + $rules[$source];
+                $request = self::matchedRequest($rules, $this->localKey($target));
             }
 
-            return $rules[$source];
+            return $firstRule;
         } catch (DomainException $exception) {
             return null;
         }
@@ -100,22 +108,32 @@ final class RedirectRules
     public function analyze(array $rules): array
     {
         $nextSources = [];
-        foreach ($rules as $source => $rule) {
-            if ($rule['active']) {
-                $nextSources[$source] = $this->nextSource($rules, $rule['target']);
-            }
-        }
-
         $depth = [];
         $cycle = [];
-        foreach (array_keys($nextSources) as $source) {
-            $path = [];
-            $cursor = $source;
-            while ($cursor !== null && !isset($depth[$cursor]) && !isset($path[$cursor])) {
-                $path[$cursor] = count($path);
-                $cursor = $nextSources[$cursor];
+        foreach ($rules as $source => $rule) {
+            if (!$rule['active']) {
+                continue;
             }
 
+            $path = [];
+            $request = [$source, $source];
+            while ($request !== null) {
+                [$key, $matchedSource] = $request;
+                if (isset($depth[$key]) || isset($path[$key])) {
+                    break;
+                }
+                if (count($path) >= self::MAX_CHAIN_STEPS) {
+                    throw new DomainException('Reťazec presmerovaní má viac ako 10 000 krokov.');
+                }
+                $path[$key] = count($path);
+                $target = self::resolveTarget($rules[$matchedSource], $key);
+                $request = self::matchedRequest($rules, $this->localKey($target));
+                if ($request !== null) {
+                    $nextSources[$key] = $request[1];
+                }
+            }
+
+            $cursor = $request[0] ?? null;
             if ($cursor !== null && isset($path[$cursor])) {
                 $cycle = array_slice(array_keys($path), $path[$cursor]);
                 $cycle[] = $cursor;
@@ -130,8 +148,8 @@ final class RedirectRules
 
         return [
             'cycle' => $cycle,
-            'chains' => array_filter($nextSources, static fn (?string $next): bool => $next !== null),
-            'depth' => $depth,
+            'chains' => array_intersect_key($nextSources, $rules),
+            'depth' => array_intersect_key($depth, $rules),
         ];
     }
 
@@ -140,11 +158,58 @@ final class RedirectRules
         return hash('sha256', json_encode($rule, JSON_THROW_ON_ERROR));
     }
 
-    private function nextSource(array $rules, string $target): ?string
+    private static function matchedRequest(array $rules, ?string $key): ?array
     {
-        $key = $this->localKey(self::parse($target));
+        if ($key === null) {
+            return null;
+        }
+        $source = self::matchingSource($rules, $key);
+        if ($source === null) {
+            return null;
+        }
 
-        return $key === null ? null : self::matchingSource($rules, $key);
+        // Rules with fixed targets share the same result for every query.
+        return [empty($rules[$source]['forward_query']) ? $source : $key, $source];
+    }
+
+    private static function resolveTarget(array $rule, string $requestKey): array
+    {
+        $target = self::parse($rule['target']);
+        if (empty($rule['forward_query'])) {
+            return $target;
+        }
+        $query = explode('?', $requestKey, 2)[1] ?? '';
+        if ($query === '') {
+            return $target;
+        }
+
+        $targetQuery = $target['query'] ?? '';
+        $definedNames = [];
+        foreach (explode('&', $targetQuery) as $parameter) {
+            if ($parameter !== '') {
+                $definedNames[self::parameterName($parameter)] = true;
+            }
+        }
+
+        $forwarded = [];
+        foreach (explode('&', $query) as $parameter) {
+            if ($parameter !== '' && !isset($definedNames[self::parameterName($parameter)])) {
+                $forwarded[] = $parameter;
+            }
+        }
+        if (!$forwarded) {
+            return $target;
+        }
+
+        $merged = $target;
+        $merged['query'] = ($targetQuery === '' ? '' : $targetQuery . '&') . implode('&', $forwarded);
+
+        return strlen(self::build($merged)) <= self::MAX_URL_BYTES ? $merged : $target;
+    }
+
+    private static function parameterName(string $parameter): string
+    {
+        return urldecode(explode('=', $parameter, 2)[0]);
     }
 
     private static function matchingSource(array $rules, string $key): ?string

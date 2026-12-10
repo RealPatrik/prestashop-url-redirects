@@ -155,6 +155,13 @@
             <input class="form-control" type="text" id="psur-target" name="target" required maxlength="4096" value="{$psur_form.target|escape:'html':'UTF-8'}" placeholder="{$psur_shop_path|escape:'html':'UTF-8'}nova-stranka?utm_source=archiv&amp;lang=sk" aria-describedby="psur-target-help">
             <small id="psur-target-help" class="form-text text-muted">Cesta alebo úplná HTTP či HTTPS adresa vrátane parametrov a kotvy.</small>
           </div>
+          <div class="form-group">
+            <label class="psur-compact">
+              <input type="checkbox" name="forward_query" value="1" aria-describedby="psur-forward-help"{if !empty($psur_form.forward_query)} checked{/if}>
+              Preniesť parametre z pôvodnej URL
+            </label>
+            <small id="psur-forward-help" class="form-text text-muted">Pridá napríklad utm_source alebo gclid zo zdroja. Pri rovnakom názve má prednosť hodnota v cieli.</small>
+          </div>
           <div class="row">
             <div class="form-group col-sm-8">
               <label for="psur-status">HTTP kód</label>
