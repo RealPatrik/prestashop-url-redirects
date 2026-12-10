@@ -1,0 +1,195 @@
+<style>
+  .psur-url { overflow-wrap: anywhere; word-break: break-word; }
+  .psur-table { table-layout: fixed; }
+  .psur-table .psur-meta { width: 130px; }
+  .psur-table .psur-action { width: 133px; }
+  .psur-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .psur-section { margin-top: 15px; }
+  .psur-table code { white-space: normal; }
+  @media (max-width: 760px) {
+    .psur-table { min-width: 620px; }
+  }
+</style>
+<div id="psurlredirects">
+  <h2>Presmerovania URL</h2>
+  <p>Obchod <strong>{$psur_shop_name|escape:'html':'UTF-8'}</strong> · {$psur_total_rules|escape:'html':'UTF-8'} pravidiel</p>
+
+  {foreach $psur_alerts as $alert}
+    <div class="alert alert-{$alert.kind|escape:'html':'UTF-8'}" role="status">
+      {$alert.text|escape:'html':'UTF-8'}
+      {if !empty($alert.details)}
+        <details class="psur-section">
+          <summary>Zobraziť hlásenia importu</summary>
+          <ul class="psur-url">
+            {foreach $alert.details as $message}
+              <li>{$message|escape:'html':'UTF-8'}</li>
+            {/foreach}
+          </ul>
+        </details>
+      {/if}
+    </div>
+  {/foreach}
+
+  {if $psur_chain_count}
+    <div class="alert alert-warning" role="status">
+      <strong>Reťazce presmerovaní</strong>
+      <p>Pri {$psur_chain_count|escape:'html':'UTF-8'} aktívnych pravidlách nasleduje ďalšie presmerovanie. Ak chcete reťazec skrátiť, nastavte konečnú URL priamo ako cieľ.</p>
+      <ul class="psur-url">
+        {foreach $psur_chains as $source => $next}
+          <li><code>{$source|escape:'html':'UTF-8'}</code> → <code>{$next|escape:'html':'UTF-8'}</code> → ďalší cieľ</li>
+        {/foreach}
+      </ul>
+      {if $psur_chain_count > 10}
+        <p>Zobrazuje sa prvých 10. Počet presmerovaní od každého zdroja nájdete v zozname pravidiel.</p>
+      {/if}
+    </div>
+  {/if}
+
+  {if $psur_available}
+    <div class="panel card">
+      <div class="panel-heading card-header">Pravidlá presmerovania</div>
+      <div class="card-body">
+        <div class="psur-actions" aria-label="Zobrazenie pravidiel">
+          <a class="btn {if $psur_grouped || $psur_group_target}btn-default btn-outline-secondary{else}btn-primary{/if}" href="{$psur_rules_url|escape:'html':'UTF-8'}">Všetky pravidlá</a>
+          <a class="btn {if $psur_grouped || $psur_group_target}btn-primary{else}btn-default btn-outline-secondary{/if}" href="{$psur_targets_url|escape:'html':'UTF-8'}">Zoskupiť podľa cieľovej URL</a>
+          <a class="btn btn-outline-primary" href="{$psur_action_url|escape:'html':'UTF-8'}#psur-editor">Pridať pravidlo</a>
+        </div>
+
+        {if $psur_group_target}
+          <p class="psur-section psur-url">Zdroje smerujúce na <strong>{$psur_group_target|escape:'html':'UTF-8'}</strong></p>
+        {/if}
+
+        <form class="psur-section" method="get" action="{$psur_filter_url|escape:'html':'UTF-8'}">
+          {foreach $psur_filter_fields as $key => $value}
+            <input type="hidden" name="{$key|escape:'html':'UTF-8'}" value="{$value|escape:'html':'UTF-8'}">
+          {/foreach}
+          <label for="psur-search">Hľadať v zdrojových a cieľových URL</label>
+          <div class="input-group">
+            <input id="psur-search" class="form-control" type="search" name="psur_search" value="{$psur_search|escape:'html':'UTF-8'}" maxlength="4096">
+            <span class="input-group-append input-group-btn">
+              <button class="btn btn-default btn-outline-secondary" type="submit">Hľadať</button>
+            </span>
+          </div>
+        </form>
+
+        {if $psur_rows}
+          <div class="table-responsive psur-section">
+            <table class="table psur-table">
+              <thead>
+                <tr>
+                  {if !$psur_grouped}<th scope="col">Zdrojová URL</th>{/if}
+                  <th scope="col">Cieľová URL</th>
+                  {if $psur_grouped}
+                    <th scope="col" class="psur-meta">Aktívne / všetky</th>
+                  {else}
+                    <th scope="col" class="psur-meta">HTTP / stav</th>
+                  {/if}
+                  <th scope="col" class="psur-action">Akcia</th>
+                </tr>
+              </thead>
+              <tbody>
+                {foreach $psur_rows as $row}
+                  <tr>
+                    {if !$psur_grouped}<td class="psur-url"><code>{$row.source|escape:'html':'UTF-8'}</code></td>{/if}
+                    <td class="psur-url"><code>{$row.target|escape:'html':'UTF-8'}</code></td>
+                    {if $psur_grouped}
+                      <td>{$row.active|escape:'html':'UTF-8'} / {$row.count|escape:'html':'UTF-8'}</td>
+                    {else}
+                      <td>
+                        {$row.status|escape:'html':'UTF-8'} · {if $row.active}Aktívne{else}Neaktívne{/if}
+                        {if $row.depth > 1}
+                          <div class="text-warning">Presmerovaní: {$row.depth|escape:'html':'UTF-8'}</div>
+                        {/if}
+                      </td>
+                    {/if}
+                    <td><a href="{$row.link|escape:'html':'UTF-8'}">{if $psur_grouped}Zobraziť zdroje{else}Upraviť{/if}</a></td>
+                  </tr>
+                {/foreach}
+              </tbody>
+            </table>
+          </div>
+          <div class="psur-actions psur-section" aria-label="Stránkovanie">
+            <span>Strana {$psur_page|escape:'html':'UTF-8'} z {$psur_pages|escape:'html':'UTF-8'} · položiek {$psur_count|escape:'html':'UTF-8'}</span>
+            {if $psur_prev}<a class="btn btn-default btn-outline-secondary" href="{$psur_prev|escape:'html':'UTF-8'}">Predchádzajúca</a>{/if}
+            {if $psur_next}<a class="btn btn-default btn-outline-secondary" href="{$psur_next|escape:'html':'UTF-8'}">Nasledujúca</a>{/if}
+          </div>
+        {else}
+          <p class="psur-section">Žiadne pravidlá na zobrazenie.</p>
+        {/if}
+      </div>
+    </div>
+
+    <div class="panel card psur-section" id="psur-editor">
+      <div class="panel-heading card-header">{if $psur_form.original}Upraviť pravidlo{else}Pridať presmerovanie{/if}</div>
+      <div class="card-body">
+        <form method="post" action="{$psur_action_url|escape:'html':'UTF-8'}">
+          <input type="hidden" name="psur_token" value="{$psur_token|escape:'html':'UTF-8'}">
+          <input type="hidden" name="original" value="{$psur_form.original|escape:'html':'UTF-8'}">
+          <input type="hidden" name="version" value="{$psur_form.version|escape:'html':'UTF-8'}">
+          <div class="form-group">
+            <label for="psur-source">Zdrojová URL</label>
+            <input class="form-control" type="text" id="psur-source" name="source" required maxlength="4096" value="{$psur_form.source|escape:'html':'UTF-8'}" placeholder="{$psur_shop_path|escape:'html':'UTF-8'}stara-stranka" aria-describedby="psur-source-help">
+            <small id="psur-source-help" class="form-text text-muted">Zadajte úplnú URL tohto obchodu alebo cestu od koreňa domény. Zdroj bez parametrov platí aj pre návštevy s parametrami. Zdroj s parametrami má prednosť pri presnej zhode.</small>
+          </div>
+          <div class="form-group">
+            <label for="psur-target">Cieľová URL</label>
+            <input class="form-control" type="text" id="psur-target" name="target" required maxlength="4096" value="{$psur_form.target|escape:'html':'UTF-8'}" placeholder="{$psur_shop_path|escape:'html':'UTF-8'}nova-stranka?utm_source=archiv&amp;lang=sk" aria-describedby="psur-target-help">
+            <small id="psur-target-help" class="form-text text-muted">Zadajte cestu alebo úplnú http(s) URL. Parametre a kotvu zapíšte priamo do cieľovej adresy.</small>
+          </div>
+          <div class="form-group">
+            <label for="psur-status">HTTP kód</label>
+            <select class="form-control" id="psur-status" name="status">
+              {foreach $psur_statuses as $code => $label}
+                <option value="{$code|escape:'html':'UTF-8'}" {if $psur_form.status == $code}selected{/if}>{$label|escape:'html':'UTF-8'}</option>
+              {/foreach}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="psur-active">Stav</label>
+            <select class="form-control" id="psur-active" name="active">
+              <option value="1" {if $psur_form.active == '1'}selected{/if}>Aktívne</option>
+              <option value="0" {if $psur_form.active != '1'}selected{/if}>Neaktívne</option>
+            </select>
+          </div>
+          <div class="psur-actions">
+            <button type="submit" class="btn btn-primary" name="psur_action" value="save">Uložiť pravidlo</button>
+            {if $psur_form.original}<a href="{$psur_action_url|escape:'html':'UTF-8'}#psur-editor">Zrušiť úpravy</a>{/if}
+          </div>
+        </form>
+
+        {if $psur_form.original}
+          <form class="psur-section" method="post" action="{$psur_action_url|escape:'html':'UTF-8'}">
+            <input type="hidden" name="psur_token" value="{$psur_token|escape:'html':'UTF-8'}">
+            <input type="hidden" name="original" value="{$psur_form.original|escape:'html':'UTF-8'}">
+            <input type="hidden" name="version" value="{$psur_form.version|escape:'html':'UTF-8'}">
+            <div class="psur-actions">
+              <label><input type="checkbox" name="confirm_delete" value="1" required> Potvrdzujem odstránenie tohto pravidla</label>
+              <button class="btn btn-outline-danger" type="submit" name="psur_action" value="delete">Odstrániť pravidlo</button>
+            </div>
+          </form>
+        {/if}
+      </div>
+    </div>
+
+    <div class="panel card psur-section">
+      <div class="panel-heading card-header">Import a export CSV</div>
+      <div class="card-body">
+        <p>Import pridáva nové pravidlá. Existujúce zdroje preskočí a označí v hlásení.</p>
+        <form method="post" enctype="multipart/form-data" action="{$psur_action_url|escape:'html':'UTF-8'}">
+          <input type="hidden" name="psur_token" value="{$psur_token|escape:'html':'UTF-8'}">
+          <div class="form-group">
+            <label for="psur-csv">CSV súbor</label>
+            <input class="form-control-file" type="file" id="psur-csv" name="psur_csv" accept=".csv,text/csv,text/plain,text/tab-separated-values" required aria-describedby="psur-csv-help">
+            <small id="psur-csv-help" class="form-text text-muted">UTF-8, najviac 5 MB alebo nižší limit hostingu. Stĺpce <code>source</code> a <code>target</code> sú povinné. Voliteľné <code>status</code> a <code>active</code> majú predvolené hodnoty 301 a 1.</small>
+          </div>
+          <button type="submit" class="btn btn-primary" name="psur_action" value="import">Importovať CSV</button>
+        </form>
+        <form class="psur-actions psur-section" method="post" action="{$psur_action_url|escape:'html':'UTF-8'}">
+          <input type="hidden" name="psur_token" value="{$psur_token|escape:'html':'UTF-8'}">
+          <button type="submit" class="btn btn-default btn-outline-secondary" name="psur_action" value="export">Exportovať všetky pravidlá do CSV</button>
+          <button type="submit" class="btn btn-default btn-outline-secondary" name="psur_action" value="example">Stiahnuť vzor CSV</button>
+        </form>
+      </div>
+    </div>
+  {/if}
+</div>
