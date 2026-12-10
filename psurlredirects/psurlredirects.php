@@ -19,12 +19,17 @@ class PsUrlRedirects extends Module
 {
     private const PAGE_SIZE = 50;
     private const MAX_IMPORT_MESSAGES = 100;
+    private const TABS = [
+        'add' => 'Pridať nové presmerovanie',
+        'rules' => 'Pravidlá presmerovania',
+        'csv' => 'Import a export',
+    ];
 
     public function __construct()
     {
         $this->name = 'psurlredirects';
-        $this->version = '0.1.0';
-        $this->author = 'Patrik';
+        $this->version = '0.1.1';
+        $this->author = 'Patrik Kramár';
         $this->tab = 'seo';
         $this->bootstrap = true;
         $this->need_instance = 0;
@@ -105,12 +110,25 @@ class PsUrlRedirects extends Module
         $store = $this->store();
         $engine = $this->ruleEngine($shop);
         $url = $this->context->link->getAdminLink('AdminModules', true, [], ['configure' => $this->name]);
+        $tab = $this->query('psur_tab');
+        if (!isset(self::TABS[$tab])) {
+            $legacyRuleParams = ['psur_edit', 'psur_view', 'psur_search', 'psur_target', 'psur_page', 'psur_notice'];
+            $tab = array_intersect($legacyRuleParams, array_keys($_GET)) ? 'rules' : 'add';
+        }
+        $tabs = [];
+        foreach (self::TABS as $key => $label) {
+            $tabs[$key] = ['label' => $label, 'url' => $this->link($url, ['psur_tab' => $key])];
+        }
+        $rulesUrl = $tabs['rules']['url'];
+        $edit = $tab === 'rules' ? $this->query('psur_edit') : '';
         $csrf = new CsrfTokenManager(null, new SessionTokenStorage($this->get('request_stack')));
         $tokenId = $this->name . ':' . $shopId . ':' . (int) $this->context->employee->id;
         $alerts = [];
         $form = ['source' => '', 'target' => '', 'status' => '301', 'active' => '1', 'original' => '', 'version' => ''];
         $rules = [];
         $available = true;
+        $imported = 0;
+        $deleting = false;
 
         try {
             $store->initialize();
@@ -126,17 +144,21 @@ class PsUrlRedirects extends Module
                             $form[$field] = $this->post($field);
                         }
                         $deleting = $this->post('psur_action') === 'delete';
+                        $edit = $form['original'];
+                        $tab = $edit !== '' || $deleting ? 'rules' : 'add';
                         $store->update($shopId, fn (array $rules): array => $this->changeRule($rules, $engine, $form, $deleting));
                         $notice = $deleting ? 'deleted' : 'saved';
-                        header('Location: ' . $this->link($url, ['psur_notice' => $notice]), true, 303);
+                        header('Location: ' . $this->link($rulesUrl, ['psur_notice' => $notice]), true, 303);
                         exit;
 
                     case 'import':
-                        $this->import($store, $shopId, $engine, $alerts);
+                        $tab = 'csv';
+                        $imported = $this->import($store, $shopId, $engine, $alerts);
                         break;
 
                     case 'export':
                     case 'example':
+                        $tab = 'csv';
                         $example = $this->post('psur_action') === 'example';
                         $basePath = rtrim($shop->getBaseURI(), '/');
                         $this->downloadCsv($shopId, $example ? [
@@ -164,12 +186,14 @@ class PsUrlRedirects extends Module
             $alerts[] = ['kind' => 'danger', 'text' => 'Zápis alebo čítanie pravidiel zlyhalo. Skontrolujte priečinok var/psurlredirects a záznamy PHP.'];
         }
 
+        $analysis = ['chains' => [], 'cycle' => [], 'depth' => []];
         try {
             $rules = $store->read($shopId);
-            $analysis = $engine->analyze($rules);
+            if ($tab === 'rules' || $imported > 0) {
+                $analysis = $engine->analyze($rules);
+            }
         } catch (RuntimeException | JsonException | DomainException $exception) {
             error_log('psurlredirects: ' . $exception->getMessage());
-            $analysis = ['chains' => [], 'cycle' => [], 'depth' => []];
             $available = false;
             $alerts[] = ['kind' => 'danger', 'text' => 'Uložené pravidlá sa nedajú bezpečne načítať.'];
         }
@@ -177,21 +201,29 @@ class PsUrlRedirects extends Module
         if ($analysis['cycle']) {
             $alerts[] = ['kind' => 'danger', 'text' => $this->cycleMessage($analysis['cycle'], 'Zistená slučka presmerovaní.')];
         }
-        if ($form['source'] === '' && ($edit = $this->query('psur_edit')) !== '' && isset($rules[$edit])) {
+        if ($edit !== '' && ($form['original'] === '' || $deleting) && isset($rules[$edit])) {
             $form = $rules[$edit] + ['source' => $edit, 'original' => $edit, 'version' => RedirectRules::version($rules[$edit])];
+        } elseif ($available && $edit !== '' && $form['original'] === '' && !isset($rules[$edit])) {
+            $alerts[] = ['kind' => 'warning', 'text' => 'Pravidlo sa už v zozname nenachádza.'];
         }
 
-        $this->context->smarty->assign($this->listing($rules, $analysis, $engine, $url) + [
-            'psur_action_url' => $url,
+        $editing = $tab === 'rules' && $form['original'] !== '';
+        $listing = $tab === 'rules' && !$editing && $available
+            ? $this->listing($rules, $analysis, $engine, $rulesUrl) : [];
+        $actionUrl = $editing ? $this->link($rulesUrl, ['psur_edit' => $form['original']]) : $tabs[$tab]['url'];
+        $this->context->smarty->assign($listing + [
+            'psur_tabs' => $tabs,
+            'psur_tab' => $tab,
+            'psur_editing' => $editing,
+            'psur_action_url' => $actionUrl,
             'psur_token' => $csrf->getToken($tokenId)->getValue(),
-            'psur_shop_name' => $shop->name,
+            'psur_shop_name' => Shop::isFeatureActive() ? $shop->name : '',
             'psur_shop_path' => $shop->getBaseURI() ?: '/',
             'psur_alerts' => $alerts,
             'psur_statuses' => RedirectRules::STATUSES,
             'psur_form' => $form,
             'psur_chains' => array_slice($analysis['chains'], 0, 10, true),
             'psur_chain_count' => count($analysis['chains']),
-            'psur_total_rules' => count($rules),
             'psur_available' => $available,
         ]);
 
@@ -226,7 +258,7 @@ class PsUrlRedirects extends Module
         return $rules;
     }
 
-    private function import(RuleStore $store, int $shopId, RedirectRules $engine, array &$alerts): void
+    private function import(RuleStore $store, int $shopId, RedirectRules $engine, array &$alerts): int
     {
         $upload = $_FILES['psur_csv'] ?? [];
         if (($upload['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_INI_SIZE
@@ -278,6 +310,8 @@ class PsUrlRedirects extends Module
             $summary .= ' Zobrazuje sa prvých ' . count($details) . ' hlásení.';
         }
         $alerts[] = ['kind' => $skipped ? 'warning' : 'success', 'text' => $summary, 'details' => $details];
+
+        return $added;
     }
 
     private function validateGraph(array $rules, RedirectRules $engine): void
@@ -349,7 +383,7 @@ class PsUrlRedirects extends Module
         foreach ($rows as &$row) {
             $row['link'] = $grouped
                 ? $this->link($url, ['psur_target' => $row['target']])
-                : $this->link($url, ['psur_edit' => $row['source']]) . '#psur-editor';
+                : $this->link($url, ['psur_edit' => $row['source']]);
         }
         unset($row);
 
@@ -365,7 +399,6 @@ class PsUrlRedirects extends Module
             'psur_filter_fields' => $filterFields,
             'psur_rules_url' => $this->link($url, ['psur_search' => $search]),
             'psur_targets_url' => $this->link($url, ['psur_view' => 'targets', 'psur_search' => $search]),
-            'psur_count' => $count,
             'psur_page' => $page,
             'psur_pages' => $pages,
             'psur_prev' => $page > 1 ? $this->link($url, $params + ['psur_page' => $page - 1]) : '',

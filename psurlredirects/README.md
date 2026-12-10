@@ -1,13 +1,15 @@
 # Presmerovania URL pre PrestaShop
 
-Verzia modulu 0.1.0 pre PrestaShop 9 a PHP 8.1 alebo novšie podľa požiadaviek použitej verzie PrestaShopu.
+Verzia modulu 0.1.1 pre PrestaShop 9 a PHP 8.1 alebo novšie podľa požiadaviek použitej verzie PrestaShopu.
 
 ## Inštalácia
 
 1. V administrácii otvorte **Moduly → Správca modulov → Nahrať modul** a nahrajte ZIP bez rozbaľovania.
 2. Pri module **Presmerovania URL** kliknite na **Konfigurovať**. Ak používate multistore, vyberte v hornej lište konkrétny obchod.
-3. Zadajte zdrojovú a cieľovú URL, vyberte HTTP kód a uložte pravidlo. V zozname môžete pravidlá upraviť, deaktivovať alebo odstrániť.
-4. V zobrazení **Zoskupiť podľa cieľovej URL** vyberte **Zobraziť zdroje** pri požadovanom cieli.
+3. Na karte **Pridať nové presmerovanie** zadajte zdrojovú a cieľovú URL, vyberte HTTP kód a uložte pravidlo.
+4. Na karte **Pravidlá presmerovania** môžete pravidlá upraviť, deaktivovať alebo odstrániť. Ak chcete zobraziť zdroje pre konkrétny cieľ, kliknite na **Zoskupiť podľa cieľa** a pri danej URL vyberte **Zobraziť zdroje**.
+
+Ak už máte verziu 0.1.0, nahrajte ZIP verzie 0.1.1 cez **Nahrať modul**. Uložené pravidlá sa použijú aj po aktualizácii.
 
 Zo zdroja `/stara-stranka` môžete presmerovať na `/nova-stranka?utm_source=archiv&lang=sk#popis`. Ako cieľ môžete zadať aj úplnú HTTP alebo HTTPS adresu na inej doméne. Pre obchod v podpriečinku uveďte celý zdroj od koreňa domény, napríklad `/obchod/stara-stranka`.
 
@@ -15,7 +17,7 @@ Zdroj bez parametrov sa použije na všetky požiadavky s rovnakou cestou. Zdroj
 
 ## CSV
 
-Nahrajte súbor UTF-8. Podporované oddeľovače sú bodkočiarka, čiarka a tabulátor. V module je k dispozícii vzor aj export všetkých pravidiel vrátane neaktívnych.
+Na karte **Import a export** nahrajte súbor UTF-8. Podporované oddeľovače sú bodkočiarka, čiarka a tabulátor. Na tej istej karte nájdete vzor aj export všetkých pravidiel vrátane neaktívnych.
 
 ```csv
 source;target;status;active
