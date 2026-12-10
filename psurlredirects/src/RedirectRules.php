@@ -25,7 +25,7 @@ final class RedirectRules
     private string $basePath;
     private string $origin;
 
-    public function __construct(array $domains, string $baseUri, string $baseUrl)
+    public function __construct(array $domains, string $baseUri, string $baseUrl, private ?CatalogTargets $catalog = null)
     {
         $this->hosts = array_unique(array_map(static function (string $domain): string {
             return self::authority(parse_url('http://' . $domain) ?: []);
@@ -34,11 +34,32 @@ final class RedirectRules
         $this->origin = rtrim($baseUrl, '/');
     }
 
-    public function makeRule(string $source, string $target, string $status, string $active, string $forwardQuery = '0'): array
-    {
+    public function makeRule(
+        string $source,
+        string $target,
+        string $status,
+        string $active,
+        string $forwardQuery = '0',
+        string $targetType = 'url',
+        string $targetId = ''
+    ): array {
         $source = $this->sourceKey($source);
-        $parts = self::parse($target);
-        $target = self::build($parts);
+        $catalogTarget = [];
+        if ($targetType === 'url') {
+            $target = self::build(self::parse($target));
+        } else {
+            if (!isset(CatalogTargets::TYPES[$targetType]) || !ctype_digit($targetId) || (int) $targetId < 1) {
+                throw new DomainException('Vyberte položku z výsledkov vyhľadávania v katalógu.');
+            }
+            $target = trim($target, ' ');
+            if ($target !== '') {
+                if ($target[0] !== '?' && $target[0] !== '#') {
+                    throw new DomainException('Parametre alebo kotva cieľa musia začínať znakom ? alebo #.');
+                }
+                $target = substr(self::build(self::parse('/' . $target)), 1);
+            }
+            $catalogTarget = ['target_type' => $targetType, 'target_id' => (int) $targetId];
+        }
 
         if (!isset(self::STATUSES[$status])) {
             throw new DomainException('Vyberte jeden z podporovaných HTTP kódov.');
@@ -55,7 +76,7 @@ final class RedirectRules
             'status' => (int) $status,
             'active' => $active === '1',
             'forward_query' => $forwardQuery === '1',
-        ]];
+        ] + $catalogTarget];
     }
 
     public function sourceKey(string $value): string
@@ -79,7 +100,7 @@ final class RedirectRules
             return null;
         }
         try {
-            $request = self::matchedRequest($rules, $this->sourceKey($requestUri));
+            $request = $this->matchedRequest($rules, $this->sourceKey($requestUri));
             $firstRule = null;
             $visited = [];
             // Parameters can select a different rule at the next hop.
@@ -89,9 +110,9 @@ final class RedirectRules
                     return null;
                 }
                 $visited[$key] = true;
-                $target = self::resolveTarget($rules[$source], $key);
+                $target = $this->resolveTarget($rules[$source], $key);
                 $firstRule ??= ['target' => self::build($target)] + $rules[$source];
-                $request = self::matchedRequest($rules, $this->localKey($target));
+                $request = $this->matchedRequest($rules, $this->localKey($target));
             }
 
             return $firstRule;
@@ -105,6 +126,13 @@ final class RedirectRules
         return $target[0] === '/' ? $this->origin . $target : $target;
     }
 
+    public function targetUrl(array $rule, ?string $requestKey = null): ?string
+    {
+        $parts = $this->configuredTarget($rule, $requestKey);
+
+        return $parts === null ? null : self::build($parts);
+    }
+
     public function analyze(array $rules): array
     {
         $nextSources = [];
@@ -116,7 +144,7 @@ final class RedirectRules
             }
 
             $path = [];
-            $request = [$source, $source];
+            $request = $this->matchedRequest($rules, $source);
             while ($request !== null) {
                 [$key, $matchedSource] = $request;
                 if (isset($depth[$key]) || isset($path[$key])) {
@@ -126,8 +154,8 @@ final class RedirectRules
                     throw new DomainException('Reťazec presmerovaní má viac ako 10 000 krokov.');
                 }
                 $path[$key] = count($path);
-                $target = self::resolveTarget($rules[$matchedSource], $key);
-                $request = self::matchedRequest($rules, $this->localKey($target));
+                $target = $this->resolveTarget($rules[$matchedSource], $key);
+                $request = $this->matchedRequest($rules, $this->localKey($target));
                 if ($request !== null) {
                     $nextSources[$key] = $request[1];
                 }
@@ -158,7 +186,7 @@ final class RedirectRules
         return hash('sha256', json_encode($rule, JSON_THROW_ON_ERROR));
     }
 
-    private static function matchedRequest(array $rules, ?string $key): ?array
+    private function matchedRequest(array $rules, ?string $key): ?array
     {
         if ($key === null) {
             return null;
@@ -168,13 +196,42 @@ final class RedirectRules
             return null;
         }
 
+        $rule = $rules[$source];
+        if (isset($rule['target_type'])) {
+            return $this->configuredTarget($rule, $key) === null ? null : [$key, $source];
+        }
+
         // Rules with fixed targets share the same result for every query.
-        return [empty($rules[$source]['forward_query']) ? $source : $key, $source];
+        return [empty($rule['forward_query']) ? $source : $key, $source];
     }
 
-    private static function resolveTarget(array $rule, string $requestKey): array
+    private function configuredTarget(array $rule, ?string $requestKey): ?array
     {
-        $target = self::parse($rule['target']);
+        if (!isset($rule['target_type'])) {
+            return self::parse($rule['target']);
+        }
+
+        $url = $this->catalog?->url($rule['target_type'], $rule['target_id'], $requestKey);
+        if ($url === null) {
+            return null;
+        }
+        $target = self::parse($url);
+        if ($rule['target'] !== '') {
+            $suffix = self::parse('/' . $rule['target']);
+            if (isset($suffix['query'])) {
+                $target['query'] = self::mergeQuery($target['query'] ?? '', $suffix['query']);
+            }
+            if (isset($suffix['fragment'])) {
+                $target['fragment'] = $suffix['fragment'];
+            }
+        }
+
+        return strlen(self::build($target)) <= self::MAX_URL_BYTES ? $target : null;
+    }
+
+    private function resolveTarget(array $rule, string $requestKey): array
+    {
+        $target = $this->configuredTarget($rule, $requestKey);
         if (empty($rule['forward_query'])) {
             return $target;
         }
@@ -183,7 +240,17 @@ final class RedirectRules
             return $target;
         }
 
-        $targetQuery = $target['query'] ?? '';
+        $merged = $target;
+        $merged['query'] = self::mergeQuery($target['query'] ?? '', $query);
+        if ($merged['query'] === '') {
+            return $target;
+        }
+
+        return strlen(self::build($merged)) <= self::MAX_URL_BYTES ? $merged : $target;
+    }
+
+    private static function mergeQuery(string $targetQuery, string $query): string
+    {
         $definedNames = [];
         foreach (explode('&', $targetQuery) as $parameter) {
             if ($parameter !== '') {
@@ -198,13 +265,10 @@ final class RedirectRules
             }
         }
         if (!$forwarded) {
-            return $target;
+            return $targetQuery;
         }
 
-        $merged = $target;
-        $merged['query'] = ($targetQuery === '' ? '' : $targetQuery . '&') . implode('&', $forwarded);
-
-        return strlen(self::build($merged)) <= self::MAX_URL_BYTES ? $merged : $target;
+        return ($targetQuery === '' ? '' : $targetQuery . '&') . implode('&', $forwarded);
     }
 
     private static function parameterName(string $parameter): string

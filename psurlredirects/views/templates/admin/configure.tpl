@@ -14,6 +14,8 @@
   .psur-compact { margin-bottom: 0; }
   .psur-chain-notice { padding: 12px 16px; margin-bottom: 16px; border: 1px solid #e6ad58; background: #fff5e5; }
   .psur-chain-notice summary { display: list-item; cursor: pointer; }
+  #psurlredirects [hidden] { display: none !important; }
+  .psur-catalog-results .list-group-item { text-align: left; }
   @media (max-width: 760px) {
     .psur-table { min-width: 620px; }
   }
@@ -107,7 +109,10 @@
                 {foreach $psur_rows as $row}
                   <tr>
                     {if !$psur_grouped}<td class="psur-url"><code>{$row.source|escape:'html':'UTF-8'}</code></td>{/if}
-                    <td class="psur-url"><code>{$row.target|escape:'html':'UTF-8'}</code></td>
+                    <td class="psur-url">
+                      <code>{$row.target|escape:'html':'UTF-8'}</code>
+                      {if !empty($row.catalog_label)}<div class="text-muted">{$row.catalog_label|escape:'html':'UTF-8'}</div>{/if}
+                    </td>
                     {if $psur_grouped}
                       <td>{$row.active|escape:'html':'UTF-8'} / {$row.count|escape:'html':'UTF-8'}</td>
                     {else}
@@ -141,7 +146,7 @@
     <div class="panel card psur-form" id="psur-editor">
       {if $psur_editing}<div class="panel-heading card-header">Upraviť pravidlo</div>{/if}
       <div class="card-body">
-        <form method="post" action="{$psur_action_url|escape:'html':'UTF-8'}">
+        <form id="psur-rule-form" method="post" action="{$psur_action_url|escape:'html':'UTF-8'}">
           <input type="hidden" name="psur_token" value="{$psur_token|escape:'html':'UTF-8'}">
           <input type="hidden" name="original" value="{$psur_form.original|escape:'html':'UTF-8'}">
           <input type="hidden" name="version" value="{$psur_form.version|escape:'html':'UTF-8'}">
@@ -151,9 +156,36 @@
             <small id="psur-source-help" class="form-text text-muted">Cesta od koreňa domény alebo úplná URL tohto obchodu. Zdroj s parametrami má prednosť pri presnej zhode.</small>
           </div>
           <div class="form-group">
+            <label for="psur-target-type">Typ cieľa</label>
+            <select class="form-control" id="psur-target-type" name="target_type">
+              {foreach $psur_catalog_types as $type => $label}
+                <option value="{$type|escape:'html':'UTF-8'}"{if $psur_form.target_type === $type} selected{/if}>{$label|escape:'html':'UTF-8'}</option>
+              {/foreach}
+            </select>
+          </div>
+          <div class="form-group" id="psur-manual-target"{if $psur_form.target_type !== 'url'} hidden{/if}>
             <label for="psur-target">Cieľová URL</label>
-            <input class="form-control" type="text" id="psur-target" name="target" required maxlength="4096" value="{$psur_form.target|escape:'html':'UTF-8'}" placeholder="{$psur_shop_path|escape:'html':'UTF-8'}nova-stranka?utm_source=archiv&amp;lang=sk" aria-describedby="psur-target-help">
+            <input class="form-control" type="text" id="psur-target" name="target"{if $psur_form.target_type === 'url'} required{else} disabled{/if} maxlength="4096" value="{$psur_form.target|escape:'html':'UTF-8'}" placeholder="{$psur_shop_path|escape:'html':'UTF-8'}nova-stranka?utm_source=archiv&amp;lang=sk" aria-describedby="psur-target-help">
             <small id="psur-target-help" class="form-text text-muted">Cesta alebo úplná HTTP či HTTPS adresa vrátane parametrov a kotvy.</small>
+          </div>
+          <div id="psur-catalog-target"{if $psur_form.target_type === 'url'} hidden{/if}>
+            <div class="form-group">
+              <input type="hidden" name="target_id" value="{$psur_form.target_id|escape:'html':'UTF-8'}">
+              <label for="psur-catalog-search">Vyhľadať v katalógu</label>
+              <div class="input-group">
+                <input class="form-control" type="search" id="psur-catalog-search" maxlength="100">
+                <span class="input-group-append input-group-btn">
+                  <button type="button" class="btn btn-default btn-outline-secondary" id="psur-catalog-find">Hľadať</button>
+                </span>
+              </div>
+              <div class="psur-catalog-results list-group" id="psur-catalog-results" aria-label="Výsledky vyhľadávania" role="group" hidden></div>
+              <p class="form-text text-muted" id="psur-catalog-message" role="status"></p>
+              <p id="psur-catalog-selection"{if !$psur_catalog_selection} hidden{/if}>Vybrané <strong>{$psur_catalog_selection|escape:'html':'UTF-8'}</strong></p>
+            </div>
+            <div class="form-group">
+              <label for="psur-catalog-suffix">Parametre alebo kotva (voliteľné)</label>
+              <input class="form-control" type="text" id="psur-catalog-suffix" name="catalog_suffix" maxlength="4095" value="{$psur_form.catalog_suffix|escape:'html':'UTF-8'}" placeholder="?utm_source=archiv#popis">
+            </div>
           </div>
           <div class="form-group">
             <label class="psur-compact">
@@ -199,6 +231,7 @@
         {/if}
       </div>
     </div>
+    <script src="{$psur_catalog_script|escape:'html':'UTF-8'}" defer></script>
 
   {elseif $psur_available && $psur_tab === 'csv'}
     {if $psur_chain_count}

@@ -1,5 +1,6 @@
 <?php
 
+use PsUrlRedirects\CatalogTargets;
 use PsUrlRedirects\RedirectCsv;
 use PsUrlRedirects\RedirectRules;
 use PsUrlRedirects\RuleStore;
@@ -14,6 +15,7 @@ if (!defined('_PS_VERSION_')) {
 require_once __DIR__ . '/src/RedirectRules.php';
 require_once __DIR__ . '/src/RuleStore.php';
 require_once __DIR__ . '/src/RedirectCsv.php';
+require_once __DIR__ . '/src/CatalogTargets.php';
 
 class PsUrlRedirects extends Module
 {
@@ -28,7 +30,7 @@ class PsUrlRedirects extends Module
     public function __construct()
     {
         $this->name = 'psurlredirects';
-        $this->version = '0.1.2';
+        $this->version = '0.1.3';
         $this->author = 'Patrik Kramár';
         $this->tab = 'seo';
         $this->bootstrap = true;
@@ -85,7 +87,7 @@ class PsUrlRedirects extends Module
                 header('Cache-Control: no-store');
                 exit;
             }
-        } catch (RuntimeException | JsonException $exception) {
+        } catch (RuntimeException | JsonException | PrestaShopException $exception) {
             error_log('psurlredirects: ' . $exception->getMessage());
         }
     }
@@ -108,7 +110,8 @@ class PsUrlRedirects extends Module
         }
 
         $store = $this->store();
-        $engine = $this->ruleEngine($shop);
+        $catalog = new CatalogTargets($this->context->link, $shop, (int) $this->context->language->id);
+        $engine = $this->ruleEngine($shop, $catalog);
         $url = $this->context->link->getAdminLink('AdminModules', true, [], ['configure' => $this->name]);
         $tab = $this->query('psur_tab');
         if (!isset(self::TABS[$tab])) {
@@ -124,7 +127,10 @@ class PsUrlRedirects extends Module
         $csrf = new CsrfTokenManager(null, new SessionTokenStorage($this->get('request_stack')));
         $tokenId = $this->name . ':' . $shopId . ':' . (int) $this->context->employee->id;
         $alerts = [];
-        $form = ['source' => '', 'target' => '', 'status' => '301', 'active' => '1', 'forward_query' => '0', 'original' => '', 'version' => ''];
+        $form = [
+            'source' => '', 'target' => '', 'status' => '301', 'active' => '1', 'forward_query' => '0',
+            'target_type' => 'url', 'target_id' => '', 'catalog_suffix' => '', 'original' => '', 'version' => '',
+        ];
         $rules = [];
         $available = true;
         $imported = 0;
@@ -146,6 +152,9 @@ class PsUrlRedirects extends Module
                         if ($form['forward_query'] === '') {
                             $form['forward_query'] = '0';
                         }
+                        if ($form['target_type'] === '') {
+                            $form['target_type'] = 'url';
+                        }
                         $deleting = $this->post('psur_action') === 'delete';
                         $edit = $form['original'];
                         $tab = $edit !== '' || $deleting ? 'rules' : 'add';
@@ -158,6 +167,13 @@ class PsUrlRedirects extends Module
                         $tab = 'csv';
                         $imported = $this->import($store, $shopId, $engine, $alerts);
                         break;
+
+                    case 'catalog_search':
+                        $items = $catalog->search($this->post('target_type'), $this->post('catalog_search'));
+                        header('Content-Type: application/json; charset=UTF-8');
+                        header('Cache-Control: no-store');
+                        echo json_encode($items, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+                        exit;
 
                     case 'export':
                     case 'example':
@@ -185,7 +201,7 @@ class PsUrlRedirects extends Module
             }
         } catch (DomainException $exception) {
             $alerts[] = ['kind' => 'danger', 'text' => $exception->getMessage()];
-        } catch (RuntimeException | JsonException $exception) {
+        } catch (RuntimeException | JsonException | PrestaShopException $exception) {
             error_log('psurlredirects: ' . $exception->getMessage());
             $alerts[] = ['kind' => 'danger', 'text' => 'Zápis alebo čítanie pravidiel zlyhalo. Skontrolujte priečinok var/psurlredirects a záznamy PHP.'];
         }
@@ -196,7 +212,7 @@ class PsUrlRedirects extends Module
             if ($tab === 'rules' || $imported > 0) {
                 $analysis = $engine->analyze($rules);
             }
-        } catch (RuntimeException | JsonException | DomainException $exception) {
+        } catch (RuntimeException | JsonException | DomainException | PrestaShopException $exception) {
             error_log('psurlredirects: ' . $exception->getMessage());
             $available = false;
             $alerts[] = ['kind' => 'danger', 'text' => 'Uložené pravidlá sa nedajú bezpečne načítať.'];
@@ -211,7 +227,14 @@ class PsUrlRedirects extends Module
                 'original' => $edit,
                 'version' => RedirectRules::version($rules[$edit]),
                 'forward_query' => false,
+                'target_type' => 'url',
+                'target_id' => '',
+                'catalog_suffix' => '',
             ];
+            if ($form['target_type'] !== 'url') {
+                $form['catalog_suffix'] = $form['target'];
+                $form['target'] = '';
+            }
         } elseif ($available && $edit !== '' && $form['original'] === '' && !isset($rules[$edit])) {
             $alerts[] = ['kind' => 'warning', 'text' => 'Pravidlo sa už v zozname nenachádza.'];
         }
@@ -220,11 +243,21 @@ class PsUrlRedirects extends Module
         $listing = $tab === 'rules' && !$editing && $available
             ? $this->listing($rules, $analysis, $engine, $rulesUrl) : [];
         $actionUrl = $editing ? $this->link($rulesUrl, ['psur_edit' => $form['original']]) : $tabs[$tab]['url'];
+        $selection = '';
+        if (isset(CatalogTargets::TYPES[$form['target_type']]) && (int) $form['target_id'] > 0) {
+            $item = $catalog->item($form['target_type'], (int) $form['target_id'])
+                ?? $catalog->item($form['target_type'], (int) $form['target_id'], $form['source']);
+            $selection = $item ? $item['name'] . ($item['reference'] !== '' ? ' · ' . $item['reference'] : '') : 'Nedostupná položka';
+            $selection .= ' · #' . (int) $form['target_id'];
+        }
         $this->context->smarty->assign($listing + [
             'psur_tabs' => $tabs,
             'psur_tab' => $tab,
             'psur_editing' => $editing,
             'psur_action_url' => $actionUrl,
+            'psur_catalog_types' => ['url' => 'Ručne zadaná URL'] + CatalogTargets::TYPES,
+            'psur_catalog_selection' => $selection,
+            'psur_catalog_script' => $this->getPathUri() . 'views/js/catalog.js?v=' . $this->version,
             'psur_token' => $csrf->getToken($tokenId)->getValue(),
             'psur_shop_name' => Shop::isFeatureActive() ? $shop->name : '',
             'psur_shop_path' => $shop->getBaseURI() ?: '/',
@@ -256,13 +289,22 @@ class PsUrlRedirects extends Module
         } else {
             [$source, $rule] = $engine->makeRule(
                 $form['source'],
-                $form['target'],
+                $form['target_type'] === 'url' ? $form['target'] : $form['catalog_suffix'],
                 $form['status'],
                 $form['active'],
-                $form['forward_query']
+                $form['forward_query'],
+                $form['target_type'],
+                $form['target_id']
             );
+            $previous = $rules[$original] ?? [];
+            $disablingUnavailable = !$rule['active'] && $source === $original
+                && ($previous['target_type'] ?? null) === ($rule['target_type'] ?? null)
+                && ($previous['target_id'] ?? null) === ($rule['target_id'] ?? null);
+            if (!$disablingUnavailable) {
+                $this->validateTarget($engine, $source, $rule);
+            }
             if ($source !== $original && isset($rules[$source])) {
-                throw new DomainException('Duplicitný zdroj ' . $source . ' už smeruje na ' . $rules[$source]['target'] . '. Upravte existujúce pravidlo.');
+                throw new DomainException('Duplicitný zdroj ' . $source . ' už má pravidlo. Upravte existujúce pravidlo.');
             }
             unset($rules[$original]);
             $rules[$source] = $rule;
@@ -301,11 +343,14 @@ class PsUrlRedirects extends Module
                         (string) $values['target'],
                         trim((string) ($values['status'] ?? '')) === '' ? '301' : trim($values['status']),
                         trim((string) ($values['active'] ?? '')) === '' ? '1' : trim($values['active']),
-                        trim((string) ($values['forward_query'] ?? '')) === '' ? '0' : trim($values['forward_query'])
+                        trim((string) ($values['forward_query'] ?? '')) === '' ? '0' : trim($values['forward_query']),
+                        trim((string) ($values['target_type'] ?? '')) ?: 'url',
+                        trim((string) ($values['target_id'] ?? ''))
                     );
                     if (isset($rules[$source])) {
-                        throw new DomainException('Duplicitný zdroj ' . $source . ' už smeruje na ' . $rules[$source]['target'] . '.');
+                        throw new DomainException('Duplicitný zdroj ' . $source . ' už má pravidlo.');
                     }
+                    $this->validateTarget($engine, $source, $rule);
 
                     $rules[$source] = $rule;
                     ++$added;
@@ -335,6 +380,13 @@ class PsUrlRedirects extends Module
         $cycle = $engine->analyze($rules)['cycle'];
         if ($cycle) {
             throw new DomainException($this->cycleMessage($cycle, 'Zistená slučka presmerovaní. Zmeny sa neuložili.'));
+        }
+    }
+
+    private function validateTarget(RedirectRules $engine, string $source, array $rule): void
+    {
+        if (isset($rule['target_type']) && $engine->targetUrl($rule, $source) === null) {
+            throw new DomainException('Vybraná položka katalógu nemá dostupnú URL pre tento obchod a jazyk.');
         }
     }
 
@@ -370,9 +422,13 @@ class PsUrlRedirects extends Module
         $list = [];
         ksort($rules, SORT_STRING);
         foreach ($rules as $source => $rule) {
-            $group = $engine->targetGroup($rule['target']);
+            $catalogTarget = isset($rule['target_type']);
+            $resolved = $catalogTarget ? $engine->targetUrl($rule, $source) : $rule['target'];
+            $label = $catalogTarget ? CatalogTargets::TYPES[$rule['target_type']] . ' #' . $rule['target_id'] : '';
+            $group = $resolved === null ? 'Nedostupný cieľ · ' . $label : $engine->targetGroup($resolved);
             if (($target !== '' && $target !== $group)
-                || ($search !== '' && mb_stripos($source, $search) === false && mb_stripos($group, $search) === false)
+                || ($search !== '' && mb_stripos($source, $search) === false && mb_stripos($group, $search) === false
+                    && mb_stripos($label, $search) === false)
             ) {
                 continue;
             }
@@ -382,10 +438,12 @@ class PsUrlRedirects extends Module
                 ++$list[$group]['count'];
                 $list[$group]['active'] += (int) $rule['active'];
             } else {
-                $list[] = $rule + [
+                $list[] = [
+                    'target' => $resolved ?? 'Nedostupný cieľ',
+                    'catalog_label' => $label,
                     'source' => $source,
                     'depth' => $analysis['depth'][$source] ?? 0,
-                ];
+                ] + $rule;
             }
         }
         if ($grouped) {
@@ -427,12 +485,14 @@ class PsUrlRedirects extends Module
         return $url . (str_contains($url, '?') ? '&' : '?') . http_build_query($params, '', '&', PHP_QUERY_RFC3986);
     }
 
-    private function ruleEngine(Shop $shop): RedirectRules
+    private function ruleEngine(Shop $shop, ?CatalogTargets $catalog = null): RedirectRules
     {
         $ssl = (bool) Configuration::get('PS_SSL_ENABLED', null, null, (int) $shop->id);
         $origin = $ssl && $shop->domain_ssl ? 'https://' . $shop->domain_ssl : 'http://' . $shop->domain;
 
-        return new RedirectRules([$shop->domain, $shop->domain_ssl], $shop->getBaseURI(), $origin);
+        $catalog ??= new CatalogTargets($this->context->link, $shop, (int) $this->context->language->id);
+
+        return new RedirectRules([$shop->domain, $shop->domain_ssl], $shop->getBaseURI(), $origin, $catalog);
     }
 
     private function store(): RuleStore

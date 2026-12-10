@@ -2,7 +2,7 @@
 <module>
   <name>psurlredirects</name>
   <displayName><![CDATA[Presmerovania URL]]></displayName>
-  <version><![CDATA[0.1.2]]></version>
+  <version><![CDATA[0.1.3]]></version>
   <description><![CDATA[Správa presmerovaní, import a export CSV a kontrola reťazcov.]]></description>
   <author><![CDATA[Patrik Kramár]]></author>
   <tab><![CDATA[seo]]></tab>

@@ -11,7 +11,7 @@ if (!defined('_PS_VERSION_')) {
 final class RedirectCsv
 {
     public const MAX_BYTES = 5 * 1024 * 1024;
-    private const COLUMNS = ['source', 'target', 'status', 'active', 'forward_query'];
+    private const COLUMNS = ['source', 'target', 'status', 'active', 'forward_query', 'target_type', 'target_id'];
 
     public static function read(string $path): \Generator
     {
@@ -38,7 +38,7 @@ final class RedirectCsv
                 }
             }
             if (!$columns || array_diff($columns, self::COLUMNS) || count($columns) !== count(array_unique($columns))) {
-                throw new DomainException('CSV vyžaduje hlavičku so stĺpcami source a target. Stĺpce status, active a forward_query sú voliteľné.');
+                throw new DomainException('CSV vyžaduje hlavičku so stĺpcami source a target. Ostatné stĺpce zo vzoru sú voliteľné.');
             }
 
             $record = 1;
@@ -67,6 +67,7 @@ final class RedirectCsv
             // Validated URLs always start with / or http(s), so spreadsheet cells are plain text.
             fputcsv($stream, [
                 $source, $rule['target'], $rule['status'], (int) $rule['active'], (int) ($rule['forward_query'] ?? false),
+                $rule['target_type'] ?? '', $rule['target_id'] ?? '',
             ], ';', '"', '');
         }
     }
